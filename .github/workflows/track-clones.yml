@@ -8,35 +8,55 @@ on:
 permissions:
   contents: write
 
+# Serialize scheduled runs so two overlapping runs can't race on push.
+concurrency:
+  group: track-clones
+  cancel-in-progress: false
+
 jobs:
   track-clones:
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
-        with:
-          token: ${{ secrets.TRAFFIC_TOKEN }}
 
       - name: Fetch clone traffic
+        id: traffic
         env:
-          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api repos/${{ github.repository }}/traffic/clones > /tmp/traffic.json
+          if gh api "repos/${{ github.repository }}/traffic/clones" > /tmp/traffic.json; then
+            echo "fetched=true" >> "$GITHUB_OUTPUT"
+          else
+            # The traffic API needs a token with push access. If the default
+            # GITHUB_TOKEN is refused, skip quietly instead of failing the
+            # run (and emailing about it). To enable tracking, add a
+            # TRAFFIC_TOKEN secret (fine-grained PAT with Administration
+            # read on this repo) and use it as GH_TOKEN above.
+            echo "::warning::Could not fetch clone traffic; skipping this run. Add a TRAFFIC_TOKEN secret to enable clone tracking."
+            echo "fetched=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Update accumulated data
+        if: steps.traffic.outputs.fetched == 'true'
         run: |
           python3 - <<'PYEOF'
           import json
+          import os
           from datetime import datetime, timezone
 
           # Load current traffic data from API
           with open("/tmp/traffic.json") as f:
               traffic = json.load(f)
 
-          # Load accumulated data
+          # Load accumulated data (create on first run)
+          os.makedirs(".github/clone-stats", exist_ok=True)
           data_path = ".github/clone-stats/clone-data.json"
-          with open(data_path) as f:
-              accumulated = json.load(f)
+          if os.path.exists(data_path):
+              with open(data_path) as f:
+                  accumulated = json.load(f)
+          else:
+              accumulated = {}
 
           daily = accumulated.get("daily", {})
 
@@ -74,6 +94,7 @@ jobs:
           PYEOF
 
       - name: Commit and push
+        if: steps.traffic.outputs.fetched == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

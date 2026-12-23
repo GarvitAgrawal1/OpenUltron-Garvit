@@ -28,11 +28,18 @@ jobs:
           # so they can't be mistaken for the release base.
           # Any future manual `X.Y.Z` release will outrank every `X.Y.Z.devN`
           # autotag — PEP 440 sorts dev releases strictly below the final.
+          # `|| true`: with pipefail, grep finding no release tag would
+          # otherwise kill the step before the friendly check below.
           LATEST_RELEASE=$(git tag --list 'v[0-9]*' --merged HEAD \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
           if [[ -z "$LATEST_RELEASE" ]]; then
-            echo "::error::No release tag (vX.Y.Z) reachable from HEAD"
-            exit 1
+            # No vX.Y.Z release tag yet (e.g. a fresh fork): nothing to
+            # derive a dev version from. Skip quietly instead of failing
+            # every push. Create a vX.Y.Z tag to enable auto-tagging.
+            echo "::notice::No release tag (vX.Y.Z) reachable from HEAD; skipping auto-tag."
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           BASE="${LATEST_RELEASE#v}"
           MAJOR=$(echo "$BASE" | cut -d. -f1)
@@ -47,6 +54,7 @@ jobs:
           echo "Computed ${TAG} (base=${BASE})"
 
       - name: Create and push tag
+        if: steps.version.outputs.tag != ''
         id: tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

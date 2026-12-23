@@ -458,8 +458,10 @@ jobs:
             # pyproject.toml no longer carries a static version (#526), so the
             # base comes from the latest plain release tag (vX.Y.Z), matching
             # autotag.yml. .dev/.rc/desktop-* tags are excluded.
+            # `|| true`: with pipefail, grep finding nothing would kill the
+            # step before the clearer error below.
             LATEST_RELEASE=$(git tag --list 'v[0-9]*' --merged HEAD \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
             if [[ -z "$LATEST_RELEASE" ]]; then
               echo "::error::No release tag (vX.Y.Z) reachable from HEAD"
               exit 1
